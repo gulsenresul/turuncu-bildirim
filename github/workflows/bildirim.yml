@@ -1,0 +1,28 @@
+name: Turuncu Diyet bildirimleri
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: bildirim
+  cancel-in-progress: false
+jobs:
+  gonder:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: node notify.mjs
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - name: Zamanlayıcının kapanmasını önle
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/bildirim.yml/enable" || true
+        env:
+          GH_TOKEN: ${{ github.token }}
