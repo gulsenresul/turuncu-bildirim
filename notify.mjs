@@ -1,5 +1,5 @@
 import admin from 'firebase-admin';
-import {trParts,apptAction,waterAction,newClientMsgs,TZ} from './logic.mjs';
+import {trParts,apptAction,waterAction,newClientMsgs,weighAction,TZ} from './logic.mjs';
 
 const sa=JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
 admin.initializeApp({credential:admin.credential.cert(sa)});
@@ -7,19 +7,21 @@ const db=admin.firestore(),fm=admin.messaging();
 const now=Date.now(),URL_='./';
 let sent=0;
 
+const stat={tokenlar:0,gonderilen:0,hata:0,silinen:0,not:0,mesaj:0,randevu:0,su:0};
 async function send(tokenDocs,title,body,tag){
+  if(!tokenDocs.length)console.log('  uyarı: bu kişinin kayıtlı telefonu (token) yok:',body);
   for(const t of tokenDocs){
     try{
       await fm.send({token:t.id,data:{title,body,tag:tag||'',url:URL_},webpush:{headers:{Urgency:'high',TTL:'86400'}}});
-      sent++;
+      sent++;stat.gonderilen++;
     }catch(e){
       const c=e.code||'';
-      if(c.includes('registration-token-not-registered')||c.includes('invalid-argument')||c.includes('invalid-registration')){await t.ref.delete().catch(()=>{})}
-      else console.error('gönderilemedi',c);
+      if(c==='messaging/registration-token-not-registered'||c==='messaging/invalid-registration-token'){await t.ref.delete().catch(()=>{});stat.silinen++;console.log('  eski token silindi')}
+      else{stat.hata++;console.error('  GÖNDERİLEMEDİ:',c,e.message)}
     }
   }
 }
-const tokensOf=async ref=>(await ref.collection('tokens').get()).docs;
+const tokensOf=async ref=>{const d=(await ref.collection('tokens').get()).docs;stat.tokenlar+=d.length;return d};
 
 async function adminTokens(){
   const out=[];
@@ -36,6 +38,7 @@ for(const c of Object.values(byId)){
   const q=await c.ref.collection('notes').where('ts','>',now-6*3600e3).get();
   const fresh=q.docs.filter(d=>!d.data().pushed);
   if(!fresh.length)continue;
+  console.log('bildirim notu bulundu:',c.name,fresh.length);stat.not+=fresh.length;
   const tk=await tokensOf(c.ref);
   for(const d of fresh){
     const text=d.data().text||'Yeni bildiriminiz var.';
@@ -90,4 +93,13 @@ for(const c of Object.values(byId)){
   const tk=await tokensOf(c.ref);
   if(tk.length)await send(tk,'Turuncu Diyet',`💧 Su içme vakti! Bugün ${act.ml} / ${act.goal} ml.`,'water');
 }
+// 5) Tartı günü hatırlatması (sabah 09:00)
+for(const c of Object.values(byId)){
+  const act=weighAction(c,now);
+  if(!act)continue;
+  await c.ref.update({tslot:act.slot});
+  const tk=await tokensOf(c.ref);
+  if(tk.length)await send(tk,'Turuncu Diyet','⚖️ Bugün tartı gününüz! Ölçümünüzü uygulamaya girmeyi unutmayın.','tarti');
+}
+console.log('ozet',JSON.stringify({danisan:clients.length,...stat}));
 console.log(`tamam, gönderilen: ${sent}`);
